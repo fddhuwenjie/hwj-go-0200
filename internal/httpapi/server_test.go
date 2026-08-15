@@ -41,6 +41,56 @@ func TestHTTPReservationLifecycle(t *testing.T) {
 	request(t, handler, http.MethodGet, "/v1/orders/"+order.ID, nil, http.StatusOK, &order)
 }
 
+func TestHTTPConfirmKeepsInventoryOccupied(t *testing.T) {
+	service := tickets.NewService(nil, time.Minute)
+	handler := New(service)
+	request(t, handler, http.MethodPost, "/v1/shows", map[string]any{
+		"id": "concert", "name": "演唱会", "starts_at": time.Now().UTC().Add(time.Hour),
+		"tiers": []map[string]any{{"name": "A", "capacity": 1}},
+	}, http.StatusCreated, nil)
+
+	var order tickets.Order
+	request(t, handler, http.MethodPost, "/v1/orders", map[string]any{
+		"request_id": "reserve-1", "show_id": "concert", "tier": "A", "customer_id": "u1", "quantity": 1,
+	}, http.StatusCreated, &order)
+	if order.Status != tickets.StatusHeld {
+		t.Fatalf("status=%s, want held", order.Status)
+	}
+
+	request(t, handler, http.MethodPost, "/v1/orders/"+order.ID+"/confirm", map[string]any{"request_id": "confirm-1"}, http.StatusOK, &order)
+	if order.Status != tickets.StatusConfirmed {
+		t.Fatalf("status=%s, want confirmed", order.Status)
+	}
+
+	var show tickets.ShowSnapshot
+	request(t, handler, http.MethodGet, "/v1/shows/concert", nil, http.StatusOK, &show)
+	if show.Tiers[0].Available != 0 {
+		t.Fatalf("available=%d, want 0 after confirm (inventory must stay occupied)", show.Tiers[0].Available)
+	}
+
+	var waiter tickets.Order
+	request(t, handler, http.MethodPost, "/v1/orders", map[string]any{
+		"request_id": "reserve-2", "show_id": "concert", "tier": "A", "customer_id": "u2", "quantity": 1,
+	}, http.StatusCreated, &waiter)
+	if waiter.Status != tickets.StatusWaiting {
+		t.Fatalf("new reservation status=%s, want waiting (confirmed seat must not be re-occupied)", waiter.Status)
+	}
+
+	request(t, handler, http.MethodPost, "/v1/orders/"+order.ID+"/cancel", map[string]any{"request_id": "cancel-1"}, http.StatusOK, &order)
+	if order.Status != tickets.StatusCancelled {
+		t.Fatalf("status=%s, want cancelled", order.Status)
+	}
+	request(t, handler, http.MethodGet, "/v1/shows/concert", nil, http.StatusOK, &show)
+	if show.Tiers[0].Available != 0 {
+		t.Fatalf("available=%d, want 0 after cancel promotes waiter", show.Tiers[0].Available)
+	}
+	var promoted tickets.Order
+	request(t, handler, http.MethodGet, "/v1/orders/"+waiter.ID, nil, http.StatusOK, &promoted)
+	if promoted.Status != tickets.StatusHeld {
+		t.Fatalf("waiter status=%s, want held after confirmed order cancelled", promoted.Status)
+	}
+}
+
 func TestHTTPRejectsUnknownFields(t *testing.T) {
 	handler := New(tickets.NewService(nil, time.Minute))
 	request(t, handler, http.MethodPost, "/v1/orders", map[string]any{"unexpected": true}, http.StatusBadRequest, nil)

@@ -90,6 +90,72 @@ func TestCancelReturnsInventoryAndPromotes(t *testing.T) {
 	}
 }
 
+func TestConfirmKeepsInventorySingleTicket(t *testing.T) {
+	service, _ := newTestService(t, 1)
+	first := reserve(t, service, "r1", "c1", 1)
+	second := reserve(t, service, "r2", "c2", 1)
+	if first.Status != StatusHeld || second.Status != StatusWaiting {
+		t.Fatalf("initial states: first=%s second=%s", first.Status, second.Status)
+	}
+
+	confirmed, err := service.Confirm(first.ID, "confirm-1")
+	if err != nil || confirmed.Status != StatusConfirmed {
+		t.Fatalf("confirm: order=%+v err=%v", confirmed, err)
+	}
+
+	show, _ := service.GetShow("show-1")
+	if show.Tiers[0].Available != 0 {
+		t.Fatalf("available=%d, want 0 (confirm must keep inventory occupied)", show.Tiers[0].Available)
+	}
+
+	second, _ = service.GetOrder(second.ID)
+	if second.Status != StatusWaiting {
+		t.Fatalf("waiting order promoted after confirm: status=%s, want waiting", second.Status)
+	}
+
+	third := reserve(t, service, "r3", "c3", 1)
+	if third.Status != StatusWaiting {
+		t.Fatalf("new reservation status=%s, want waiting (confirmed seat must not be re-occupied)", third.Status)
+	}
+}
+
+func TestConfirmKeepsInventoryMultipleTickets(t *testing.T) {
+	service, _ := newTestService(t, 3)
+	first := reserve(t, service, "r1", "c1", 2)
+	second := reserve(t, service, "r2", "c2", 2)
+	if first.Status != StatusHeld || second.Status != StatusWaiting {
+		t.Fatalf("initial states: first=%s second=%s", first.Status, second.Status)
+	}
+
+	confirmed, err := service.Confirm(first.ID, "confirm-1")
+	if err != nil || confirmed.Status != StatusConfirmed {
+		t.Fatalf("confirm: order=%+v err=%v", confirmed, err)
+	}
+
+	show, _ := service.GetShow("show-1")
+	if show.Tiers[0].Available != 1 {
+		t.Fatalf("available=%d, want 1 (confirm must keep the 2 confirmed seats occupied)", show.Tiers[0].Available)
+	}
+
+	second, _ = service.GetOrder(second.ID)
+	if second.Status != StatusWaiting {
+		t.Fatalf("waiting order promoted after confirm: status=%s, want waiting", second.Status)
+	}
+
+	cancelled, err := service.Cancel(first.ID, "cancel-1")
+	if err != nil || cancelled.Status != StatusCancelled {
+		t.Fatalf("cancel: order=%+v err=%v", cancelled, err)
+	}
+	second, _ = service.GetOrder(second.ID)
+	if second.Status != StatusHeld {
+		t.Fatalf("waiting order not promoted after cancel: status=%s, want held", second.Status)
+	}
+	show, _ = service.GetShow("show-1")
+	if show.Tiers[0].Available != 1 {
+		t.Fatalf("available=%d, want 1 after cancel and promotion", show.Tiers[0].Available)
+	}
+}
+
 func TestPromotionDoesNotSkipQueueHead(t *testing.T) {
 	service, _ := newTestService(t, 4)
 	reserve(t, service, "r1", "c1", 2)

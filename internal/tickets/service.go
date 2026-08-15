@@ -250,7 +250,6 @@ func (s *Service) Confirm(orderID, requestID string) (Order, error) {
 		if state.order.Status != StatusHeld {
 			return fmt.Errorf("%w: only held orders can be confirmed", ErrInvalidState)
 		}
-		tier.available += state.order.Quantity
 		state.order.Status = StatusConfirmed
 		state.order.UpdatedAt = now
 		state.order.ExpiresAt = nil

@@ -246,10 +246,11 @@ func (s *Service) Reserve(req ReserveRequest) (Order, error) {
 }
 
 func (s *Service) Confirm(orderID, requestID string) (Order, error) {
-	return s.transition(orderID, requestID, "confirm", func(state *orderState, _ *tierState, now time.Time) error {
+	return s.transition(orderID, requestID, "confirm", func(state *orderState, tier *tierState, now time.Time) error {
 		if state.order.Status != StatusHeld {
 			return fmt.Errorf("%w: only held orders can be confirmed", ErrInvalidState)
 		}
+		tier.available += state.order.Quantity
 		state.order.Status = StatusConfirmed
 		state.order.UpdatedAt = now
 		state.order.ExpiresAt = nil

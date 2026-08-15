@@ -182,7 +182,6 @@ func (s *Service) CreateShow(config ShowConfig) (ShowSnapshot, error) {
 func (s *Service) GetShow(showID string) (ShowSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweepLocked(s.clock.Now().UTC())
 	show, ok := s.shows[showID]
 	if !ok {
 		return ShowSnapshot{}, ErrNotFound

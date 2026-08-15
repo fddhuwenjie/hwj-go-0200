@@ -274,6 +274,56 @@ func TestCreateShowRejectsUnsafePathSegmentWithoutMutation(t *testing.T) {
 	}
 }
 
+func TestCreateShowInvalidTiersLeaveNoStateAndAllowRetry(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2026, 8, 15, 8, 0, 0, 0, time.UTC)}
+	service := NewService(clock, time.Minute)
+	starts := clock.Now().Add(time.Hour)
+	invalidTiers := []struct {
+		name  string
+		tiers []TierConfig
+	}{
+		{name: "empty tier name", tiers: []TierConfig{{Name: "A", Capacity: 1}, {Name: "", Capacity: 2}}},
+		{name: "zero capacity", tiers: []TierConfig{{Name: "A", Capacity: 1}, {Name: "B", Capacity: 0}}},
+		{name: "negative capacity", tiers: []TierConfig{{Name: "A", Capacity: 1}, {Name: "B", Capacity: -1}}},
+		{name: "duplicate tier", tiers: []TierConfig{{Name: "A", Capacity: 1}, {Name: "A", Capacity: 2}}},
+	}
+	for _, tc := range invalidTiers {
+		_, err := service.CreateShow(ShowConfig{ID: "show-1", Name: "测试", Starts: starts, Tiers: tc.tiers})
+		if !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%s: error=%v, want ErrInvalid", tc.name, err)
+		}
+		if len(service.shows) != 0 {
+			t.Fatalf("%s: rejection inserted show: %d", tc.name, len(service.shows))
+		}
+		if _, err := service.GetShow("show-1"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s: queryable after failure: err=%v", tc.name, err)
+		}
+	}
+	created, err := service.CreateShow(ShowConfig{
+		ID: "show-1", Name: "有效", Starts: starts,
+		Tiers: []TierConfig{{Name: "A", Capacity: 1}},
+	})
+	if err != nil {
+		t.Fatalf("retry with valid config failed: %v", err)
+	}
+	if created.ID != "show-1" || len(service.shows) != 1 || len(service.shows["show-1"].tiers) != 1 {
+		t.Fatalf("retry produced unexpected state: %+v shows=%d", created, len(service.shows))
+	}
+	if _, err := service.CreateShow(ShowConfig{
+		ID: "show-1", Name: "重复", Starts: starts,
+		Tiers: []TierConfig{{Name: "A", Capacity: 1}},
+	}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate successful show error=%v, want ErrConflict", err)
+	}
+	holdTTL := time.Minute
+	order, err := service.Reserve(ReserveRequest{
+		RequestID: "reserve-1", ShowID: "show-1", Tier: "A", CustomerID: "c1", Quantity: 1, HoldTTL: &holdTTL,
+	})
+	if err != nil || order.Status != StatusHeld {
+		t.Fatalf("subsequent reserve failed: order=%+v err=%v", order, err)
+	}
+}
+
 func TestReserveStructuralFingerprintRejectsNULBoundaryCollisionAtomically(t *testing.T) {
 	clock := &fakeClock{now: time.Date(2026, 8, 15, 8, 0, 0, 0, time.UTC)}
 	service := NewService(clock, time.Minute)

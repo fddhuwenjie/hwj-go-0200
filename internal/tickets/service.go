@@ -166,7 +166,6 @@ func (s *Service) CreateShow(config ShowConfig) (ShowSnapshot, error) {
 		return ShowSnapshot{}, fmt.Errorf("%w: show already exists", ErrConflict)
 	}
 	show := &showState{id: config.ID, name: config.Name, starts: config.Starts.UTC(), tiers: make(map[string]*tierState)}
-	s.shows[show.id] = show
 	for _, tier := range config.Tiers {
 		if tier.Name == "" || tier.Capacity <= 0 {
 			return ShowSnapshot{}, fmt.Errorf("%w: tier name and positive capacity are required", ErrInvalid)
@@ -176,6 +175,7 @@ func (s *Service) CreateShow(config ShowConfig) (ShowSnapshot, error) {
 		}
 		show.tiers[tier.Name] = &tierState{capacity: tier.Capacity, available: tier.Capacity}
 	}
+	s.shows[show.id] = show
 	return snapshotShow(show), nil
 }
 

@@ -176,6 +176,46 @@ func TestHTTPRejectedShowIDsHaveNoStateSideEffect(t *testing.T) {
 	}, http.StatusCreated, nil)
 }
 
+func TestHTTPCreateShowInvalidTiersLeaveNoStateAndAllowRetry(t *testing.T) {
+	service := tickets.NewService(nil, time.Minute)
+	handler := New(service)
+	starts := time.Now().UTC().Add(time.Hour)
+	invalidTiers := []struct {
+		name  string
+		tiers []map[string]any
+	}{
+		{name: "empty tier name", tiers: []map[string]any{{"name": "A", "capacity": 1}, {"name": "", "capacity": 2}}},
+		{name: "zero capacity", tiers: []map[string]any{{"name": "A", "capacity": 1}, {"name": "B", "capacity": 0}}},
+		{name: "duplicate tier", tiers: []map[string]any{{"name": "A", "capacity": 1}, {"name": "A", "capacity": 2}}},
+	}
+	for _, tc := range invalidTiers {
+		request(t, handler, http.MethodPost, "/v1/shows", map[string]any{
+			"id": "concert", "name": "演唱会", "starts_at": starts, "tiers": tc.tiers,
+		}, http.StatusBadRequest, nil)
+		request(t, handler, http.MethodGet, "/v1/shows/concert", nil, http.StatusNotFound, nil)
+	}
+	request(t, handler, http.MethodPost, "/v1/shows", map[string]any{
+		"id": "concert", "name": "演唱会", "starts_at": starts,
+		"tiers": []map[string]any{{"name": "A", "capacity": 1}},
+	}, http.StatusCreated, nil)
+	var show tickets.ShowSnapshot
+	request(t, handler, http.MethodGet, "/v1/shows/concert", nil, http.StatusOK, &show)
+	if show.ID != "concert" || len(show.Tiers) != 1 || show.Tiers[0].Available != 1 {
+		t.Fatalf("retry produced unexpected show: %+v", show)
+	}
+	request(t, handler, http.MethodPost, "/v1/shows", map[string]any{
+		"id": "concert", "name": "重复", "starts_at": starts,
+		"tiers": []map[string]any{{"name": "A", "capacity": 1}},
+	}, http.StatusConflict, nil)
+	var order tickets.Order
+	request(t, handler, http.MethodPost, "/v1/orders", map[string]any{
+		"request_id": "reserve-1", "show_id": "concert", "tier": "A", "customer_id": "u1", "quantity": 1,
+	}, http.StatusCreated, &order)
+	if order.Status != tickets.StatusHeld {
+		t.Fatalf("subsequent reserve status=%s, want held", order.Status)
+	}
+}
+
 func TestHTTPStructuralIdempotencyCollisionDoesNotMutate(t *testing.T) {
 	service := tickets.NewService(nil, time.Minute)
 	handler := New(service)

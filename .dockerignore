@@ -1,0 +1,4 @@
+.git
+.generation-logs
+bin
+*.log
